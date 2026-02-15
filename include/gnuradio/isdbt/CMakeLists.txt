@@ -14,9 +14,13 @@ install(FILES
     ofdm_synchronization.h
     ofdm_synchronization_1seg.h
     tmcc_decoder.h
+    tmcc_decoder_1seg.h
     frequency_deinterleaver.h
+    frequency_deinterleaver_1seg.h
     time_deinterleaver.h
+    time_deinterleaver_1seg.h
     symbol_demapper.h
+    symbol_demapper_1seg.h
     bit_deinterleaver.h
     viterbi_decoder.h
     byte_deinterleaver.h
