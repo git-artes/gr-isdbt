@@ -1,0 +1,32 @@
+id: isdbt_time_deinterleaver_1seg
+label: Time Deinterleaver 1-Seg
+category: '[isdbt]'
+
+templates:
+  imports: import gnuradio.isdbt as isdbt
+  make: isdbt.time_deinterleaver_1seg(${mode}, ${length})
+
+parameters:
+-   id: mode
+    label: Mode
+    dtype: int
+    default: '3'
+    options: ['1', '2', '3']
+    option_labels: [MODE1 (2K), MODE2 (4K), MODE3 (8K)]
+-   id: length
+    label: Length
+    dtype: int
+
+inputs:
+-   domain: stream
+    dtype: complex
+    vlen: ${ 1*96*(2**(mode-1)) }
+
+outputs:
+-   domain: stream
+    dtype: complex
+    vlen: ${ 1*96*(2**(mode-1)) }
+
+#  'file_format' specifies the version of the GRC yml format used in the file
+#  and should usually not be changed.
+file_format: 1

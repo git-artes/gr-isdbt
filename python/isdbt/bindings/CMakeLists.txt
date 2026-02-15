@@ -36,16 +36,21 @@ list(APPEND isdbt_python_files
     energy_descrambler_python.cc
     energy_dispersal_python.cc
     frequency_deinterleaver_python.cc
+    frequency_deinterleaver_1seg_python.cc
     frequency_interleaver_python.cc
     hierarchical_combinator_python.cc
     ofdm_synchronization_python.cc
+    ofdm_synchronization_1seg_python.cc
     pilot_signals_python.cc
     reed_solomon_dec_isdbt_python.cc
     subset_of_carriers_python.cc
     symbol_demapper_python.cc
+    symbol_demapper_1seg_python.cc
     time_deinterleaver_python.cc
+    time_deinterleaver_1seg_python.cc
     time_interleaver_python.cc
     tmcc_decoder_python.cc
+    tmcc_decoder_1seg_python.cc
     tmcc_encoder_python.cc
     viterbi_decoder_python.cc
     python_bindings.cc)
