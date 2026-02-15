@@ -419,7 +419,7 @@ blocks:
     comment: ''
     maxoutbuf: '0'
     minoutbuf: '0'
-    mode: '1'
+    mode: '3'
     print_params: 'False'
   states:
     bus_sink: false
@@ -973,7 +973,7 @@ blocks:
     marker9: '-1'
     name: '"reed-solomon"'
     nconnections: '1'
-    size: total_carriers/(13)
+    size: int(total_carriers/(13))
     srate: samp_rate
     stemplot: 'False'
     style1: '1'
@@ -1070,7 +1070,7 @@ blocks:
     marker9: '-1'
     name: '"viterbi"'
     nconnections: '1'
-    size: total_carriers
+    size: int(total_carriers)
     srate: samp_rate
     stemplot: 'False'
     style1: '1'
