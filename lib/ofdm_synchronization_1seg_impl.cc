@@ -374,8 +374,8 @@ namespace gr {
             int diff = d_current_symbol-d_previous_symbol;
             // If there is any symbol lost print stuff
             if ((diff != 1) && (diff !=-3)){
-                printf("previous_symbol: %i, \n current_symbol: %i\n", d_previous_symbol, d_current_symbol);
-                printf("d_corr_sp = {%f, %f, %f, %f}\n",d_corr_sp[0], d_corr_sp[1], d_corr_sp[2], d_corr_sp[3]); 
+                //printf("previous_symbol: %i, \n current_symbol: %i\n", d_previous_symbol, d_current_symbol);
+                //printf("d_corr_sp = {%f, %f, %f, %f}\n",d_corr_sp[0], d_corr_sp[1], d_corr_sp[2], d_corr_sp[3]); 
                 for (int carrier = 0; carrier < d_active_carriers; carrier++)
                 {
                     //printf("out(%d)=%f+j*(%f); \n",i*d_noutput+carrier+1,out[i*d_noutput+carrier].real(),out[i*d_noutput+carrier].imag());
@@ -684,7 +684,7 @@ namespace gr {
                 else
                 {
                     success = false; 
-                    printf("OFDM_SYNCHRO: peak under/over average! peak %f, avg_max %f, avg_min %f\n", datain[ peak_index ], d_avg_max, d_avg_min); 
+                    //printf("OFDM_SYNCHRO: peak under/over average! peak %f, avg_max %f, avg_min %f\n", datain[ peak_index ], d_avg_max, d_avg_min); 
                 }
 
                 //We now check whether the peak is in the border of the search interval. This would mean that 
@@ -696,7 +696,7 @@ namespace gr {
                     if ( ( peak_index == 0 ) || ( peak_index == datain_length-1 ) )
                     {
                         success = false; 
-                        printf("OFDM_SYNCHRO: peak at border! peak %f, avg_max %f, avg_min %f, peak_index: %i\n", datain[ peak_index ], d_avg_max, d_avg_min, peak_index); 
+                        //printf("OFDM_SYNCHRO: peak at border! peak %f, avg_max %f, avg_min %f, peak_index: %i\n", datain[ peak_index ], d_avg_max, d_avg_min, peak_index); 
                     }
                 }
                 else
@@ -704,7 +704,7 @@ namespace gr {
                     if ( ( peak_index < 5 ) || ( peak_index > datain_length-5 ) )
                     {
                         success = false; 
-                        printf("OFDM_SYNCHRO: peak at border! peak %f, avg_max %f, avg_min %f, peak_index: %i\n", datain[ peak_index ], d_avg_max, d_avg_min, peak_index); 
+                        //printf("OFDM_SYNCHRO: peak at border! peak %f, avg_max %f, avg_min %f, peak_index: %i\n", datain[ peak_index ], d_avg_max, d_avg_min, peak_index); 
                     }
                 }
 
