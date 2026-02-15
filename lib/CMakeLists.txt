@@ -13,6 +13,7 @@ include(GrPlatform) #define LIB_SUFFIX
 
 list(APPEND isdbt_sources
     ofdm_synchronization_impl.cc
+    ofdm_synchronization_1seg_impl.cc
     tmcc_decoder_impl.cc
     frequency_deinterleaver_impl.cc
     time_deinterleaver_impl.cc
