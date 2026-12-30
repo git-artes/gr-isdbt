@@ -126,6 +126,15 @@ class qa_ofdm_synchronization(gr_unittest.TestCase):
                 self.assertTrue(np.all(np.diff(which[-40:]) == 1))
                 self.assertGreater(np.min(mer[-40:]), 20)
 
+    def test_003_long_echoes(self):
+        """ Echoes within the guard interval of 512 samples, without noise. What remains is the error of the channel estimate. """
+        for gain, delay, least in ((0.7, 163, 40), (0.316, 406, 40), (0.7, 406, 30)):
+            with self.subTest(gain=gain, delay=delay):
+                which, mer = self.receive(channel(self.samples[:80*SYMBOL], (gain, delay)))
+                self.assertGreater(len(which), 70)
+                self.assertTrue(np.all(np.diff(which[20:]) == 1))
+                self.assertGreater(np.min(mer[20:]), least)
+
 
 if __name__ == '__main__':
     gr_unittest.run(qa_ofdm_synchronization)
