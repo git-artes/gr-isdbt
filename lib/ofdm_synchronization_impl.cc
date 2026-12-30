@@ -476,7 +476,7 @@ namespace gr {
                 // in current block by correlating scattered symbols with
                 // current block - result is (symbol index % 4)
                 /*************************************************************/
-                float max, second_max = 0;
+                float max = 0, second_max = 0;
                 gr_complex sum = 0;
                 int current_symbol = 0;
 
