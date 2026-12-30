@@ -1,0 +1,45 @@
+id: isdbt_soft_demapper
+label: Soft Demapper
+category: '[isdbt]'
+
+templates:
+  imports: import gnuradio.isdbt as isdbt
+  make: isdbt.soft_demapper(${mode}, ${first_segment}, ${segments}, ${constellation_size})
+
+parameters:
+-   id: mode
+    label: Transmission Mode
+    dtype: int
+    default: '3'
+    options: ['1', '2', '3']
+    option_labels: [MODE1 (2K), MODE2 (4K), MODE3 (8K)]
+-   id: first_segment
+    label: First segment
+    dtype: int
+    default: '0'
+-   id: segments
+    label: Segments
+    dtype: int
+    default: '13'
+-   id: constellation_size
+    label: Modulation Scheme
+    dtype: int
+    default: '64'
+    options: ['4', '16', '64']
+    option_labels: [QPSK, 16QAM, 64QAM]
+
+inputs:
+-   label: in
+    dtype: complex
+    vlen: ${13*96*(2**(mode-1))}
+-   label: gain
+    dtype: complex
+    vlen: ${13*96*(2**(mode-1))}
+
+outputs:
+-   domain: stream
+    dtype: byte
+    vlen: ${constellation_size.bit_length() - 1}
+#  'file_format' specifies the version of the GRC yml format used in the file
+#  and should usually not be changed.
+file_format: 1

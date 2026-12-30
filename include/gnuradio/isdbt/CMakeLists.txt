@@ -18,6 +18,8 @@ install(FILES
     symbol_demapper.h
     bit_deinterleaver.h
     viterbi_decoder.h
+    soft_demapper.h
+    viterbi_decoder_soft.h
     byte_deinterleaver.h
     energy_descrambler.h
     reed_solomon_dec_isdbt.h
