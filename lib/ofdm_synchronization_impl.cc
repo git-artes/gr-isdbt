@@ -198,6 +198,8 @@ namespace gr {
                   d_sp_gain.assign(d_active_carriers, gr_complex(0.0, 0.0));
                   d_eq_gain.assign(d_active_carriers, gr_complex(0.0, 0.0));
                   make_pilot_filter();
+                  d_profile_fft.reset(new gr::fft::fft_complex_rev(d_fft_length/4, 1));
+                  restart_profile();
                   d_sp_symbols = 0;
                   d_sp_slope = 0;
                   d_turn_known = false;
@@ -548,6 +550,74 @@ namespace gr {
                 d_eq_gain[c] = gr_complex(re, im)*std::conj(d_centre[c]);
             }
             return &d_eq_gain[0];
+        }
+
+        void ofdm_synchronization_impl::restart_profile()
+        {
+            d_profile.assign(d_fft_length/4, 0);
+            d_profile_symbols = 0;
+        }
+
+        void ofdm_synchronization_impl::place_window()
+        {
+            // The peak of the CP correlation is a poor guide when there are several strong paths: between two equal ones it is
+            // flat, and with a stronger late one the FFT would start too late and take samples of the next symbol from the
+            // early one. The pilots show all paths, so put the start of the FFT just before the first one that matters.
+            const int every = 16;
+            if (d_sp_symbols < 5) return;
+            if (d_profile_symbols++ % every) return;
+
+            // Power of the channel by delay. With a pilot on every third carrier it covers a third of a symbol. A bin is
+            // 4/3 samples. The raised cosine keeps a strong path from hiding the weak ones around it.
+            const int bins = d_fft_length/4, pilots = (d_active_carriers-1)/3 + 1;
+            gr_complex * in = d_profile_fft->get_inbuf();
+            for (int i = 0; i < bins; i++)
+                in[i] = i < pilots ? d_sp_gain[3*i]*(float)(0.5 - 0.5*std::cos(2*M_PI*(i + 0.5)/pilots)) : gr_complex(0, 0);
+            d_profile_fft->execute();
+            for (int i = 0; i < bins; i++) d_profile[i] = 0.75f*d_profile[i] + 0.25f*std::norm(d_profile_fft->get_outbuf()[i]);
+
+            std::vector<float> strong(d_profile);
+            std::nth_element(strong.begin(), strong.begin() + bins/2, strong.end());
+            const float least = std::max(6*strong[bins/2], *std::max_element(d_profile.begin(), d_profile.end())/300);
+            for (int i = 0; i < bins; i++) strong[i] = d_profile[i] > least ? d_profile[i] : 0;
+
+            // Power within one guard interval, for every start of it. Delays are cyclic.
+            const int guard = d_cp_length*3/4;
+            std::vector<double> inside(bins);
+            double sum = 0;
+            for (int i = 0; i < guard; i++) sum += strong[i];
+            for (int i = 0; i < bins; i++)
+            {
+                inside[i] = sum;
+                sum += strong[(i + guard) % bins] - strong[i];
+            }
+            const double enough = 0.999*(*std::max_element(inside.begin(), inside.end()));
+            if (!(enough > 0)) return;
+            // The latest start that still takes in everything, and the nearest one if there are several
+            int best = bins;
+            for (int i = 0; i < bins; i++)
+            {
+                if (inside[i] < enough || inside[(i + 1) % bins] >= enough) continue;
+                const int start = i < bins/2 ? i : i - bins;
+                if (std::abs(start) < std::abs(best)) best = start;
+            }
+            if (best == bins) return;
+            const int limit = d_cp_length;
+            const int wanted = std::max(-limit + 4, std::min(limit, d_cp_start_offset + (int)std::lround(best*4/3.0) - 10));
+            const int shift = wanted - d_cp_start_offset;
+            if (std::abs(shift) <= 3) return;
+
+            // What is known of the channel moves along with the window
+            d_cp_start_offset += shift;
+            d_phase += d_phaseinc*shift;
+            const double turn = 2*M_PI*shift/d_fft_length;
+            for (int c = 0; c < d_active_carriers; c++)
+            {
+                const gr_complex r = gr_complex(std::polar(1.0, turn*(c - (d_active_carriers-1)/2)));
+                d_sp_gain[c] *= r;
+                d_channel_gain[c] *= r;
+            }
+            restart_profile();
         }
 
         void ofdm_synchronization_impl::make_pilot_filter()
@@ -932,6 +1002,8 @@ namespace gr {
                             d_cp_confirm = 0;
                             d_sp_slope = 0;
                             d_turn_known = false;
+                            d_cp_start_offset = -10;
+                            restart_profile();
                         }
                         //the interpolation should be restarted too (not the correcting factor, 
                         //which should not have changed, only the phase of the interpolator)
@@ -982,9 +1054,11 @@ namespace gr {
                             // follow a peak that has really moved
                             if (d_cp_found && std::abs(d_cp_shift) > 3)
                             {
-                                d_cp_start += (int)round(d_cp_shift);
+                                // The FFT stays where it is. Only place_window moves it.
+                                const int shift = (int)round(d_cp_shift);
+                                d_cp_start += shift;
+                                d_cp_start_offset -= shift;
                                 d_cp_shift = 0;
-                                d_moved_cp = true;
                             }
                         }
                         //d_cp_start = cp_start_temp; 
@@ -1009,9 +1083,10 @@ namespace gr {
 
                     if ( d_cp_found )
                     {
-                        // safe-margin. Using a too adjusted CP position may result in taking samples from the NEXT ofdm 
-                        // symbol. It is better to stay on the safe-side (plus, 10 samples is nothing in this context). 
-                        d_cp_start_offset = -10;  
+                        // d_cp_start_offset starts with a safe-margin. Using a too adjusted CP position may result in taking samples
+                        // from the NEXT ofdm symbol. It is better to stay on the safe-side (plus, 10 samples is nothing in this
+                        // context). Then place_window corrects it when it knows the paths of the channel.
+                        d_cp_start_offset = std::max(-d_cp_length + 4, std::min(d_cp_length, d_cp_start_offset));
 
                         /*
                            int low = d_consumed + d_cp_start + d_cp_start_offset - d_fft_length + 1 ;
@@ -1114,6 +1189,7 @@ namespace gr {
 
                         // I update the fine timing and frequency estimations. 
                         estimate_fine_synchro(d_channel_gain, d_previous_channel_gain); 
+                        place_window();
 
                         d_out += 1; 
 

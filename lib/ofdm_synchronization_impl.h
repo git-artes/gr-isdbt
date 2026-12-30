@@ -32,6 +32,7 @@
 
 #include <gnuradio/isdbt/ofdm_synchronization.h>
 #include <gnuradio/fft/fft.h>
+#include <memory>
 #include <gnuradio/filter/mmse_fir_interpolator_cc.h>
 
 namespace gr {
@@ -155,6 +156,13 @@ namespace gr {
                 std::vector<gr_complex> d_centre;
                 std::vector<gr_complex> d_pilots;
                 void make_pilot_filter();
+
+                // Delays of the paths, to place the FFT window
+                std::unique_ptr<gr::fft::fft_complex_rev> d_profile_fft;
+                std::vector<float> d_profile;
+                int d_profile_symbols;
+                void restart_profile();
+                void place_window();
 
                 float d_alpha_freq; 
                 float d_beta_freq; 
