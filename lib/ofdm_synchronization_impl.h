@@ -143,6 +143,9 @@ namespace gr {
                 std::vector<gr_complex> d_sp_gain;
                 std::vector<gr_complex> d_eq_gain;
                 int d_sp_symbols;
+                bool d_turn_known; // whether these two have the change since the last symbol, in the lower and upper half
+                gr_complex d_turn_low;
+                gr_complex d_turn_high;
                 float d_sp_slope; // phase per carrier that a symbol adds, from a different clock
                 const gr_complex * equalizer_taps(int current_symbol);
 

@@ -200,6 +200,7 @@ namespace gr {
                   make_pilot_filter();
                   d_sp_symbols = 0;
                   d_sp_slope = 0;
+                  d_turn_known = false;
 
                   float loop_bw_freq = 3.14159/100; 
                   float loop_bw_timing = 3.14159/10000; 
@@ -359,6 +360,13 @@ namespace gr {
                 gr_complex result_2nd = gr_complex(0.0, 0.0);  
                 int low = (int)floor(d_active_carriers/2.0); 
                 volk_32fc_x2_conjugate_dot_prod_32fc(&result_2nd, &current_channel[low], &previous_channel[low], d_active_carriers-low);
+                // Both symbols were interpolated from pilots on different carriers. With long echoes that turns the result by an
+                // angle which has nothing to do with the frequency. The pilots of four symbols together don't have this problem.
+                if (d_turn_known)
+                {
+                    result_1st = d_turn_low;
+                    result_2nd = d_turn_high;
+                }
                 float delta_est_error = 1.0/(1.0+((float)d_cp_length)/d_fft_length)/(2.0*3.14159*d_active_carriers/2.0)*std::arg(result_2nd*std::conj(result_1st)) ; 
                 float freq_est_error  = (std::arg(result_1st)+std::arg(result_2nd))/2.0/(1.0+(float)d_cp_length/d_fft_length); 
 
@@ -489,7 +497,8 @@ namespace gr {
             // is the change since the last symbol, because all stored pilots are kept at the phase of the latest symbol.
             // The level changes slowly. The same pilots four symbols ago tell by how much. They also show the drift of the
             // timing when the clocks of transmitter and receiver differ: a phase that grows from carrier to carrier.
-            gr_complex turn = 0;
+            gr_complex turn = 0, turn_low = 0, turn_high = 0;
+            d_turn_known = false;
             gr_complex low = 0, high = 0;
             float now = 0, before = 0;
             if (d_sp_symbols >= 4 && d_sp_slope != 0)
@@ -500,14 +509,19 @@ namespace gr {
             }
             for (int c = 3*current_symbol; c < d_active_carriers-1; c += 12)
             {
-                if (c >= 3) turn += d_channel_gain[c]*std::conj(d_sp_gain[c-3] + d_sp_gain[c+3]);
+                if (c >= 3) (c < d_active_carriers/2 ? turn_low : turn_high) += d_channel_gain[c]*std::conj(d_sp_gain[c-3] + d_sp_gain[c+3]);
                 now += std::norm(d_channel_gain[c]);
                 before += std::norm(d_sp_gain[c]);
                 (c < d_active_carriers/2 ? low : high) += d_channel_gain[c]*std::conj(d_sp_gain[c]);
             }
+            turn = turn_low + turn_high;
             d_sp_symbols++;
             if (d_sp_symbols > 4)
             {
+                // for the loops, including the drift that has already been taken out
+                d_turn_known = true;
+                d_turn_low = turn_low;
+                d_turn_high = turn_high*std::polar(1.0f, d_sp_slope*d_active_carriers/2);
                 // what is left after four symbols, between the middles of the two halves
                 float left = std::arg(high*std::conj(low))/(d_active_carriers/2)/4;
                 d_sp_slope += 0.1f*left;
@@ -917,6 +931,7 @@ namespace gr {
                             d_cp_shift = 0.0;
                             d_cp_confirm = 0;
                             d_sp_slope = 0;
+                            d_turn_known = false;
                         }
                         //the interpolation should be restarted too (not the correcting factor, 
                         //which should not have changed, only the phase of the interpolator)
