@@ -51,26 +51,10 @@ namespace gr {
         };
 
 #ifdef DTV_SSE2
-        __GR_ATTR_ALIGNED(16) __m128i viterbi_decoder_impl::d_metric0[4];
-        __GR_ATTR_ALIGNED(16) __m128i viterbi_decoder_impl::d_metric1[4];
-        __GR_ATTR_ALIGNED(16) __m128i viterbi_decoder_impl::d_path0[4];
-        __GR_ATTR_ALIGNED(16) __m128i viterbi_decoder_impl::d_path1[4];
-#else
-        __GR_ATTR_ALIGNED(16) unsigned char viterbi_decoder_impl::d_metric0_generic[64];
-        __GR_ATTR_ALIGNED(16) unsigned char viterbi_decoder_impl::d_metric1_generic[64];
-        __GR_ATTR_ALIGNED(16) unsigned char viterbi_decoder_impl::d_path0_generic[64];
-        __GR_ATTR_ALIGNED(16) unsigned char viterbi_decoder_impl::d_path1_generic[64];
-#endif
-
-#ifdef DTV_SSE2
         __GR_ATTR_ALIGNED(16) branchtab27 viterbi_decoder_impl::Branchtab27_sse2[2];
 #else
         __GR_ATTR_ALIGNED(16) branchtab27 viterbi_decoder_impl::Branchtab27_generic[2];
 #endif
-
-        __GR_ATTR_ALIGNED(16) unsigned char viterbi_decoder_impl::mmresult[64];
-        __GR_ATTR_ALIGNED(16)
-            unsigned char viterbi_decoder_impl::ppresult[TRACEBACK_MAX][64];
 
 #ifdef DTV_SSE2
         void viterbi_decoder_impl::viterbi_chunks_init_sse2(__m128i* mm0, __m128i* pp0)
