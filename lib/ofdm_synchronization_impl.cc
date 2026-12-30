@@ -196,6 +196,9 @@ namespace gr {
                   d_cp_shift = 0.0;
                   d_cp_confirm = 0;
 
+                  d_previous_fft_known = false;
+                  d_previous_freq_offset = 0;
+
                   float loop_bw_freq = 3.14159/100; 
                   float loop_bw_timing = 3.14159/10000; 
                   float damping = sqrtf(2.0f)/2.0f; 
@@ -358,7 +361,8 @@ namespace gr {
                 float freq_est_error  = (std::arg(result_1st)+std::arg(result_2nd))/2.0/(1.0+(float)d_cp_length/d_fft_length); 
 
                 // if for any reason the CP position changed, the signal error is wrong and should not be fed to the loop. 
-                if( !d_moved_cp )
+                // Nor should what was not measured on pilots.
+                if( !d_moved_cp && d_freq_offset_acq && d_symbol_acq )
                 {
                     advance_delta_loop(delta_est_error);
                     advance_freq_loop(freq_est_error);
@@ -474,46 +478,19 @@ namespace gr {
         int 
             ofdm_synchronization_impl::estimate_symbol_index(const gr_complex * in)
             {
-                /*************************************************************/
-                // Find out the OFDM symbol index (value 0 to 3) sent
-                // in current block by correlating scattered symbols with
-                // current block - result is (symbol index % 4)
-                /*************************************************************/
-                float max = 0, second_max = 0;
-                gr_complex sum = 0;
+                // Find out the OFDM symbol index (value 0 to 3) sent in current block. The scattered pilots are sent with 16/9 of
+                // the power of the data, so the set of carriers with the most power has them. Comparing the phases of
+                // neighbouring pilots instead fails with an echo that turns the phase by half a turn between them.
+                float max = 0;
                 int current_symbol = 0;
-
-                int current_sp_carrier; // The current sp carrier
-                // sym_count (Symbol count) can take values 0 to 3, according to the positions of the scattered pilots
                 for (int sym_count = 0; sym_count < 4; sym_count++)
                 {
-                    sum = 0;
-                    //The position of the next and current sp carrier based on the value of sym_count
-                    // For every scattered pilot but the last one...
-                    for (int next_sp_carrier=12+3*sym_count; next_sp_carrier < d_active_carriers-1; next_sp_carrier+=12)
+                    float power = 0;
+                    for (int c = 3*sym_count; c < d_active_carriers-1; c += 12) power += std::norm(in[c]);
+                    d_corr_sp[sym_count] = power;
+                    if (power > max)
                     {
-                        current_sp_carrier = next_sp_carrier-12;
-                        if (d_pilot_values[next_sp_carrier]==d_pilot_values[current_sp_carrier])
-                        {
-                            // If the phase difference between in[next_sp_carrier] and in[current_sp_carrier] is zero,
-                            // is because we expect both to be always in phase
-                            sum += in[next_sp_carrier]*conj(in[current_sp_carrier]);
-                        }
-                        else
-                        {
-                            // If the phase difference between in[next_sp_carrier] and in[current_sp_carrier] is not zero,
-                            // is because we expect both to be always out of phase (180 degrees)
-                            sum -= in[next_sp_carrier]*conj(in[current_sp_carrier]);
-                        }
-
-                        //sum += d_pilot_values[next_sp_carrier]*d_pilot_values[current_sp_carrier]*in[next_sp_carrier]*conj(in[current_sp_carrier]);
-                    }
-                    d_corr_sp[sym_count] = abs(sum); 
-                    if (abs(sum)>max)
-                    {
-                        second_max = max;
-                        // When sum is maximum is because the current symbol is of type sym_count (0, 1, 2 or 3)
-                        max = abs(sum);
+                        max = power;
                         current_symbol = sym_count;
                     }
                 }
@@ -523,41 +500,35 @@ namespace gr {
         int
             ofdm_synchronization_impl::estimate_integer_freq_offset(const gr_complex * in)
             {
-                // Look for maximum correlation for tmccs
-                // in order to obtain postFFT integer frequency correction
-                //
-                // TODO use the channel taps in the correlation??
-
+                // All TMCC carriers of a symbol carry the same bit, as a change of phase since the symbol before. So each of
+                // them times its own conjugate from the previous symbol gives the same phase, whatever the channel does to it.
+                // Comparing neighbouring TMCC carriers of one symbol instead fails with strong echoes.
+                const int moved = d_freq_offset - d_previous_freq_offset; // the carriers were this much further up
                 float max = 0;
-                gr_complex sum = 0;
-                int start = 0;
-
-                // for d_zeros_on_left +/- d_freq_offset_max...
-                for (int i = d_zeros_on_left - d_freq_offset_max; i < d_zeros_on_left + d_freq_offset_max; i++)
+                int start = -1;
+                if (d_previous_fft_known)
                 {
-                    sum = 0;
-                    for (int j = 0; j < (d_tmcc_carriers_size - 1); j++)
+                    for (int i = d_zeros_on_left - d_freq_offset_max; i < d_zeros_on_left + d_freq_offset_max; i++)
                     {
-
-                        if (d_known_phase_diff[j] == 0)
+                        const int before = i + moved;
+                        if (before < 0 || before + d_active_carriers > d_fft_length) continue;
+                        gr_complex sum = 0;
+                        for (int j = 0; j < d_tmcc_carriers_size; j++)
+                            sum += in[i + d_tmcc_carriers[j]]*std::conj(d_previous_fft[before + d_tmcc_carriers[j]]);
+                        if (std::abs(sum) > max)
                         {
-                            // If the phase difference between tmcc_carriers[j+1] and tmcc_carriers[j] is zero, 
-                            // is because we expect both to be always in phase
-                            sum += in[i + d_tmcc_carriers[j + 1]]*conj(in[i + d_tmcc_carriers[j]]);
-                        }
-                        else
-                        {
-                            // If the phase difference between tmcc_carriers[j+1] and tmcc_carriers[j] is not zero, 
-                            // is because we expect both to be always out of phase (180 degrees)
-                            sum -= in[i + d_tmcc_carriers[j + 1]]*conj(in[i + d_tmcc_carriers[j]]);
+                            max = std::abs(sum);
+                            start = i;
                         }
                     }
-                    if (abs(sum) > max)
-                    {
-                        // When sum is maximum is because in 'i' we have the first active carrier
-                        max = abs(sum);
-                        start = i;
-                    }
+                }
+                d_previous_fft.assign(in, in + d_fft_length);
+                d_previous_fft_known = true;
+                d_previous_freq_offset = d_freq_offset;
+                if (start < 0)
+                {
+                    d_freq_offset_agree_count = 0;
+                    return 0;
                 }
 
                 // Count how many times it has consistently pointed to a new frequency offset. 
@@ -811,6 +782,7 @@ namespace gr {
                             d_fine_freq = 0;
                             d_freq_aux = 0;
                             d_total_freq_error = d_coarse_freq;
+                            d_previous_fft_known = false;
                             d_cp_quality = 1.0;
                             d_cp_shift = 0.0;
                             d_cp_confirm = 0;
@@ -936,7 +908,8 @@ namespace gr {
                         //Estimate the current symbol index. 
                         //Only re-estimate it when the symbol was not acquired. 
                         d_previous_symbol = d_current_symbol; 
-                        if (d_symbol_acq)
+                        // An index found at the wrong frequency is worth nothing, so go on looking until that is settled.
+                        if (d_symbol_acq && d_freq_offset_acq)
                         {
                             d_current_symbol = (d_current_symbol + 1) % 4;
                         }

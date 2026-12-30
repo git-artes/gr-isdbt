@@ -91,6 +91,9 @@ namespace gr {
                 int d_freq_offset; 
                 int d_freq_offset_agree_count;
                 bool d_freq_offset_acq; 
+                std::vector<gr_complex> d_previous_fft; // kept while searching, with the offset that was corrected in it
+                bool d_previous_fft_known;
+                int d_previous_freq_offset;
                 
                
                 int d_tmcc_carriers_size;
