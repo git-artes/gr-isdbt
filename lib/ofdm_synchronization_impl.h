@@ -32,6 +32,7 @@
 
 #include <gnuradio/isdbt/ofdm_synchronization.h>
 #include <gnuradio/fft/fft.h>
+#include <memory>
 #include <gnuradio/filter/mmse_fir_interpolator_cc.h>
 
 namespace gr {
@@ -133,7 +134,35 @@ namespace gr {
                 gr::filter::mmse_fir_interpolator_cc d_inter; 
                 float d_samp_inc;
                 float d_samp_phase; 
-                int d_cp_start_offset; 
+                int d_cp_start_offset;
+                // How well the CP matches the end of its symbol, and how far the peak is from d_cp_start, both averaged
+                float d_cp_quality;
+                float d_cp_shift;
+                int d_cp_confirm;
+
+                // Pilots of the last four symbols, the channel they give on every carrier, and how many symbols came in a row
+                std::vector<gr_complex> d_sp_gain;
+                std::vector<gr_complex> d_eq_gain;
+                int d_sp_symbols;
+                bool d_turn_known; // whether these two have the change since the last symbol, in the lower and upper half
+                gr_complex d_turn_low;
+                gr_complex d_turn_high;
+                float d_sp_slope; // phase per carrier that a symbol adds, from a different clock
+                const gr_complex * equalizer_taps(int current_symbol);
+
+                // Interpolation between those pilots: weights for each place of a carrier among d_filter_taps pilots
+                static const int d_filter_taps = 12;
+                std::vector<float> d_filter;
+                std::vector<gr_complex> d_centre;
+                std::vector<gr_complex> d_pilots;
+                void make_pilot_filter();
+
+                // Delays of the paths, to place the FFT window
+                std::unique_ptr<gr::fft::fft_complex_rev> d_profile_fft;
+                std::vector<float> d_profile;
+                int d_profile_symbols;
+                void restart_profile();
+                void place_window();
 
                 float d_alpha_freq; 
                 float d_beta_freq; 

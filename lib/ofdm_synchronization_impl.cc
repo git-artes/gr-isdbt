@@ -192,6 +192,17 @@ namespace gr {
                   d_interpolated = (gr_complex *)volk_malloc((d_fft_length+d_cp_length)*sizeof(gr_complex), d_align); 
                   d_interpolate = interpolate; 
                   d_cp_start_offset = -10; 
+                  d_cp_quality = 1.0;
+                  d_cp_shift = 0.0;
+                  d_cp_confirm = 0;
+                  d_sp_gain.assign(d_active_carriers, gr_complex(0.0, 0.0));
+                  d_eq_gain.assign(d_active_carriers, gr_complex(0.0, 0.0));
+                  make_pilot_filter();
+                  d_profile_fft.reset(new gr::fft::fft_complex_rev(d_fft_length/4, 1));
+                  restart_profile();
+                  d_sp_symbols = 0;
+                  d_sp_slope = 0;
+                  d_turn_known = false;
 
                   float loop_bw_freq = 3.14159/100; 
                   float loop_bw_timing = 3.14159/10000; 
@@ -351,6 +362,13 @@ namespace gr {
                 gr_complex result_2nd = gr_complex(0.0, 0.0);  
                 int low = (int)floor(d_active_carriers/2.0); 
                 volk_32fc_x2_conjugate_dot_prod_32fc(&result_2nd, &current_channel[low], &previous_channel[low], d_active_carriers-low);
+                // Both symbols were interpolated from pilots on different carriers. With long echoes that turns the result by an
+                // angle which has nothing to do with the frequency. The pilots of four symbols together don't have this problem.
+                if (d_turn_known)
+                {
+                    result_1st = d_turn_low;
+                    result_2nd = d_turn_high;
+                }
                 float delta_est_error = 1.0/(1.0+((float)d_cp_length)/d_fft_length)/(2.0*3.14159*d_active_carriers/2.0)*std::arg(result_2nd*std::conj(result_1st)) ; 
                 float freq_est_error  = (std::arg(result_1st)+std::arg(result_2nd))/2.0/(1.0+(float)d_cp_length/d_fft_length); 
 
@@ -468,6 +486,177 @@ namespace gr {
        }
 
 
+        const gr_complex * ofdm_synchronization_impl::equalizer_taps(int current_symbol)
+        {
+            // The scattered pilots move by 3 carriers with every symbol. So the last four symbols together have one on
+            // every third carrier, and echoes four times longer can be followed than with the 12 of a single symbol.
+            // d_channel_gain has the current symbol alone. It is used until there are four in a row at the same CP position.
+            // As long as frequency or symbol index are in doubt, these may not be pilots at all.
+            if (d_moved_cp || !d_freq_offset_acq || !d_symbol_acq || (d_current_symbol != (d_previous_symbol + 1) % 4)) d_sp_symbols = 0;
+
+            // The phase of a real tuner wobbles from one symbol to the next. Three carriers to either side of each pilot
+            // there is one of an earlier symbol, and their average should have the same phase as the new one. What differs
+            // is the change since the last symbol, because all stored pilots are kept at the phase of the latest symbol.
+            // The level changes slowly. The same pilots four symbols ago tell by how much. They also show the drift of the
+            // timing when the clocks of transmitter and receiver differ: a phase that grows from carrier to carrier.
+            gr_complex turn = 0, turn_low = 0, turn_high = 0;
+            d_turn_known = false;
+            gr_complex low = 0, high = 0;
+            float now = 0, before = 0;
+            if (d_sp_symbols >= 4 && d_sp_slope != 0)
+            {
+                gr_complex step = std::polar(1.0f, d_sp_slope);
+                gr_complex phase = std::polar(1.0f, -d_sp_slope*d_active_carriers/2);
+                volk_32fc_s32fc_x2_rotator_32fc(&d_sp_gain[0], &d_sp_gain[0], step, &phase, d_active_carriers);
+            }
+            for (int c = 3*current_symbol; c < d_active_carriers-1; c += 12)
+            {
+                if (c >= 3) (c < d_active_carriers/2 ? turn_low : turn_high) += d_channel_gain[c]*std::conj(d_sp_gain[c-3] + d_sp_gain[c+3]);
+                now += std::norm(d_channel_gain[c]);
+                before += std::norm(d_sp_gain[c]);
+                (c < d_active_carriers/2 ? low : high) += d_channel_gain[c]*std::conj(d_sp_gain[c]);
+            }
+            turn = turn_low + turn_high;
+            d_sp_symbols++;
+            if (d_sp_symbols > 4)
+            {
+                // for the loops, including the drift that has already been taken out
+                d_turn_known = true;
+                d_turn_low = turn_low;
+                d_turn_high = turn_high*std::polar(1.0f, d_sp_slope*d_active_carriers/2);
+                // what is left after four symbols, between the middles of the two halves
+                float left = std::arg(high*std::conj(low))/(d_active_carriers/2)/4;
+                d_sp_slope += 0.1f*left;
+            }
+            if (d_sp_symbols > 4 && std::abs(turn) > 0 && before > 0)
+            {
+                // pilots from before are brought to the current symbol, step by step
+                turn *= std::pow(now/before, 0.125f)/std::abs(turn);
+                volk_32fc_s32fc_multiply_32fc(&d_sp_gain[0], &d_sp_gain[0], turn, d_active_carriers);
+            }
+            for (int c = 3*current_symbol; c < d_active_carriers-1; c += 12) d_sp_gain[c] = d_channel_gain[c];
+            d_sp_gain[d_active_carriers-1] = d_channel_gain[d_active_carriers-1];
+            if (d_sp_symbols < 5) return d_channel_gain;
+
+            const int pilots = (d_active_carriers-1)/3 + 1;
+            for (int i = 0; i < pilots; i++) d_pilots[i] = d_sp_gain[3*i]*d_centre[3*i];
+            for (int c = 0; c < d_active_carriers; c++)
+            {
+                const int first = std::min(std::max(c/3 - d_filter_taps/2 + 1, 0), pilots - d_filter_taps);
+                const float * w = &d_filter[(c - 3*first)*d_filter_taps];
+                const gr_complex * p = &d_pilots[first];
+                float re = 0, im = 0;
+                for (int i = 0; i < d_filter_taps; i++) { re += w[i]*p[i].real(); im += w[i]*p[i].imag(); }
+                d_eq_gain[c] = gr_complex(re, im)*std::conj(d_centre[c]);
+            }
+            return &d_eq_gain[0];
+        }
+
+        void ofdm_synchronization_impl::restart_profile()
+        {
+            d_profile.assign(d_fft_length/4, 0);
+            d_profile_symbols = 0;
+        }
+
+        void ofdm_synchronization_impl::place_window()
+        {
+            // The peak of the CP correlation is a poor guide when there are several strong paths: between two equal ones it is
+            // flat, and with a stronger late one the FFT would start too late and take samples of the next symbol from the
+            // early one. The pilots show all paths, so put the start of the FFT just before the first one that matters.
+            const int every = 16;
+            if (d_sp_symbols < 5) return;
+            if (d_profile_symbols++ % every) return;
+
+            // Power of the channel by delay. With a pilot on every third carrier it covers a third of a symbol. A bin is
+            // 4/3 samples. The raised cosine keeps a strong path from hiding the weak ones around it.
+            const int bins = d_fft_length/4, pilots = (d_active_carriers-1)/3 + 1;
+            gr_complex * in = d_profile_fft->get_inbuf();
+            for (int i = 0; i < bins; i++)
+                in[i] = i < pilots ? d_sp_gain[3*i]*(float)(0.5 - 0.5*std::cos(2*M_PI*(i + 0.5)/pilots)) : gr_complex(0, 0);
+            d_profile_fft->execute();
+            for (int i = 0; i < bins; i++) d_profile[i] = 0.75f*d_profile[i] + 0.25f*std::norm(d_profile_fft->get_outbuf()[i]);
+
+            std::vector<float> strong(d_profile);
+            std::nth_element(strong.begin(), strong.begin() + bins/2, strong.end());
+            const float least = std::max(6*strong[bins/2], *std::max_element(d_profile.begin(), d_profile.end())/300);
+            for (int i = 0; i < bins; i++) strong[i] = d_profile[i] > least ? d_profile[i] : 0;
+
+            // Power within one guard interval, for every start of it. Delays are cyclic.
+            const int guard = d_cp_length*3/4;
+            std::vector<double> inside(bins);
+            double sum = 0;
+            for (int i = 0; i < guard; i++) sum += strong[i];
+            for (int i = 0; i < bins; i++)
+            {
+                inside[i] = sum;
+                sum += strong[(i + guard) % bins] - strong[i];
+            }
+            const double enough = 0.999*(*std::max_element(inside.begin(), inside.end()));
+            if (!(enough > 0)) return;
+            // The latest start that still takes in everything, and the nearest one if there are several
+            int best = bins;
+            for (int i = 0; i < bins; i++)
+            {
+                if (inside[i] < enough || inside[(i + 1) % bins] >= enough) continue;
+                const int start = i < bins/2 ? i : i - bins;
+                if (std::abs(start) < std::abs(best)) best = start;
+            }
+            if (best == bins) return;
+            const int limit = d_cp_length;
+            const int wanted = std::max(-limit + 4, std::min(limit, d_cp_start_offset + (int)std::lround(best*4/3.0) - 10));
+            const int shift = wanted - d_cp_start_offset;
+            if (std::abs(shift) <= 3) return;
+
+            // What is known of the channel moves along with the window
+            d_cp_start_offset += shift;
+            d_phase += d_phaseinc*shift;
+            const double turn = 2*M_PI*shift/d_fft_length;
+            for (int c = 0; c < d_active_carriers; c++)
+            {
+                const gr_complex r = gr_complex(std::polar(1.0, turn*(c - (d_active_carriers-1)/2)));
+                d_sp_gain[c] *= r;
+                d_channel_gain[c] *= r;
+            }
+            restart_profile();
+        }
+
+        void ofdm_synchronization_impl::make_pilot_filter()
+        {
+            // The best linear estimate (MMSE) of the gain of a carrier from the pilots around it, when all that is known is that every
+            // path arrives within the guard interval, plus a margin. It follows long echoes better than straight lines between
+            // the pilots, and it averages part of their noise.
+            const double guard = (double)d_cp_length/d_fft_length;  // in symbols without guard interval, as all delays here
+            const double margin = 0.005;                            // 5 us in mode 3
+            const double spread = guard + 2*margin;
+            const double noise = 0.0056;                            // 20 dB, less the 9/16 that the stronger pilots give
+            const int n = d_filter_taps;
+            auto alike = [&](double carriers) { double x = M_PI*carriers*spread; return std::abs(x) < 1e-9 ? 1.0 : std::sin(x)/x; };
+
+            // with the middle of the delays at zero the filter is real
+            d_centre.resize(d_active_carriers);
+            for (int c = 0; c < d_active_carriers; c++) d_centre[c] = gr_complex(std::polar(1.0, 2*M_PI*std::fmod(c*guard/2, 1.0)));
+            d_pilots.assign((d_active_carriers-1)/3 + 1, gr_complex(0, 0));
+
+            d_filter.assign((3*n - 2)*n, 0);
+            for (int at = 0; at < 3*n - 2; at++)
+            {
+                std::vector<std::vector<double> > m(n, std::vector<double>(n+1));
+                for (int i = 0; i < n; i++)
+                {
+                    for (int j = 0; j < n; j++) m[i][j] = alike(3*(i-j)) + (i == j ? noise : 0);
+                    m[i][n] = alike(at - 3*i);
+                }
+                for (int i = 0; i < n; i++) // the matrix is positive definite, so no pivoting is needed
+                    for (int k = 0; k < n; k++)
+                    {
+                        if (k == i) continue;
+                        const double f = m[k][i]/m[i][i];
+                        for (int j = i; j <= n; j++) m[k][j] -= f*m[i][j];
+                    }
+                for (int i = 0; i < n; i++) d_filter[at*n + i] = m[i][n]/m[i][i];
+            }
+        }
+
         int 
             ofdm_synchronization_impl::estimate_symbol_index(const gr_complex * in)
             {
@@ -476,7 +665,7 @@ namespace gr {
                 // in current block by correlating scattered symbols with
                 // current block - result is (symbol index % 4)
                 /*************************************************************/
-                float max, second_max = 0;
+                float max = 0, second_max = 0;
                 gr_complex sum = 0;
                 int current_symbol = 0;
 
@@ -799,6 +988,23 @@ namespace gr {
                         // search it thoroughly. We also perform a coarse frequency estimation. 
                         d_initial_acquired = ml_sync(&in[d_consumed], 2 * d_fft_length + d_cp_length - 1, d_fft_length + d_cp_length - 1, &d_cp_start, &d_coarse_freq);
                         d_cp_found = d_initial_acquired; 
+                        if (d_initial_acquired)
+                        {
+                            // Corrections found before the signal was lost may be far off, and the integer
+                            // offset is only searched near zero. So start afresh.
+                            d_freq_offset = 0;
+                            d_freq_offset_agree_count = 0;
+                            d_fine_freq = 0;
+                            d_freq_aux = 0;
+                            d_total_freq_error = d_coarse_freq;
+                            d_cp_quality = 1.0;
+                            d_cp_shift = 0.0;
+                            d_cp_confirm = 0;
+                            d_sp_slope = 0;
+                            d_turn_known = false;
+                            d_cp_start_offset = -10;
+                            restart_profile();
+                        }
                         //the interpolation should be restarted too (not the correcting factor, 
                         //which should not have changed, only the phase of the interpolator)
                         d_samp_phase = 0; 
@@ -825,7 +1031,36 @@ namespace gr {
                         //estimates of frequency and CP position. 
                         int cp_start_temp; 
                         float coarse_freq_temp; 
-                        d_cp_found = ml_sync(&in[d_consumed], d_cp_start + 8, std::max(d_cp_start - 8,d_cp_length+d_fft_length-1), &cp_start_temp, &coarse_freq_temp);
+                        int lookup_stop = std::max(d_cp_start - 8,d_cp_length+d_fft_length-1);
+                        cp_start_temp = d_cp_start;
+                        d_cp_found = ml_sync(&in[d_consumed], d_cp_start + 8, lookup_stop, &cp_start_temp, &coarse_freq_temp);
+                        // Echoes make the peak jump by many samples from one symbol to the next, and fading changes its
+                        // height. Neither means that the signal is gone, as long as the CP still looks like the end of
+                        // its symbol: 1 is a perfect copy, and noise alone gives about 1/sqrt(CP length).
+                        int k = d_cp_start - lookup_stop;
+                        if (k >= 0)
+                        {
+                            float power = d_phi[k]/d_rho; // ml_sync left phi*rho/2 there
+                            float quality = power > 0 ? std::abs(d_gamma[k])/power : 0;
+                            d_cp_quality = 0.8*d_cp_quality + 0.2*quality;
+                            // also when the peak is at the border, which ml_sync reports as not found
+                            uint16_t peak = 0;
+                            volk_32f_index_max_16u(&peak, &d_lambda[0], d_cp_start + 8 - lookup_stop);
+                            d_cp_shift = 0.95*d_cp_shift + 0.05*((int)peak + lookup_stop - d_cp_start);
+                            // The first estimate comes from a single symbol and may be far off. Two more must agree with it, or
+                            // the search starts again.
+                            if (d_cp_confirm < 2) { if (d_cp_found) d_cp_confirm++; }
+                            else d_cp_found = d_cp_quality > 0.25;
+                            // follow a peak that has really moved
+                            if (d_cp_found && std::abs(d_cp_shift) > 3)
+                            {
+                                // The FFT stays where it is. Only place_window moves it.
+                                const int shift = (int)round(d_cp_shift);
+                                d_cp_start += shift;
+                                d_cp_start_offset -= shift;
+                                d_cp_shift = 0;
+                            }
+                        }
                         //d_cp_start = cp_start_temp; 
                         //d_coarse_freq = coarse_freq_temp; 
 
@@ -848,9 +1083,10 @@ namespace gr {
 
                     if ( d_cp_found )
                     {
-                        // safe-margin. Using a too adjusted CP position may result in taking samples from the NEXT ofdm 
-                        // symbol. It is better to stay on the safe-side (plus, 10 samples is nothing in this context). 
-                        d_cp_start_offset = -10;  
+                        // d_cp_start_offset starts with a safe-margin. Using a too adjusted CP position may result in taking samples
+                        // from the NEXT ofdm symbol. It is better to stay on the safe-side (plus, 10 samples is nothing in this
+                        // context). Then place_window corrects it when it knows the paths of the channel.
+                        d_cp_start_offset = std::max(-d_cp_length + 4, std::min(d_cp_length, d_cp_start_offset));
 
                         /*
                            int low = d_consumed + d_cp_start + d_cp_start_offset - d_fft_length + 1 ;
@@ -884,6 +1120,8 @@ namespace gr {
                         }
                         // Since I'm compensating it in the derotator I have to add it
                         d_freq_offset += current_freq_offset;
+                        // Without a signal this wanders. Come back to where the search can find the right value.
+                        if (std::abs(d_freq_offset) > d_freq_offset_max) d_freq_offset = 0;
 
                         // correct the integer frequency offset (point to the shifted position)
                         d_integer_freq_derotated = &d_postfft[0] + current_freq_offset + d_zeros_on_left; 
@@ -912,6 +1150,8 @@ namespace gr {
                         // and interpolate in the rest of the carriers. 
                         linearly_estimate_channel_taps(d_current_symbol, d_channel_gain);
 
+                        const gr_complex * taps = equalizer_taps(d_current_symbol);
+
                         // Equalization is applied. 
     
                         //I now perform a rather indirect complex division with VOLK (plus, I tried to minimize
@@ -921,8 +1161,8 @@ namespace gr {
                         // when its usage is widespread. 
                         //volk_32fc_x2_divide_32fc(&out[i*d_active_carriers], d_integer_freq_derotated, d_channel_gain, d_active_carriers);
                         
-                        volk_32fc_x2_multiply_conjugate_32fc(&out[i*d_active_carriers], d_integer_freq_derotated, d_channel_gain, d_active_carriers);
-                        volk_32fc_magnitude_squared_32f(d_channel_gain_mag_sq, d_channel_gain, d_active_carriers);
+                        volk_32fc_x2_multiply_conjugate_32fc(&out[i*d_active_carriers], d_integer_freq_derotated, taps, d_active_carriers);
+                        volk_32fc_magnitude_squared_32f(d_channel_gain_mag_sq, taps, d_active_carriers);
                         volk_32f_x2_divide_32f(d_channel_gain_mag_sq, d_ones, d_channel_gain_mag_sq, d_active_carriers);
                         volk_32fc_32f_multiply_32fc(&out[i*d_active_carriers], &out[i*d_active_carriers], d_channel_gain_mag_sq, d_active_carriers);
                         // Using what follows instead, is actually slower (seems that taking powers is worse than simply dividing).
@@ -931,7 +1171,7 @@ namespace gr {
 
                         if (ch_output_connected){
                             // the channel taps output is connected
-                            memcpy(&out_channel_gain[i*d_active_carriers], d_channel_gain, d_active_carriers*sizeof(gr_complex));
+                            memcpy(&out_channel_gain[i*d_active_carriers], taps, d_active_carriers*sizeof(gr_complex));
                         }
 
                         if(freq_error_output_connected)
@@ -949,6 +1189,7 @@ namespace gr {
 
                         // I update the fine timing and frequency estimations. 
                         estimate_fine_synchro(d_channel_gain, d_previous_channel_gain); 
+                        place_window();
 
                         d_out += 1; 
 
