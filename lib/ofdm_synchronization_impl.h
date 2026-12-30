@@ -133,7 +133,11 @@ namespace gr {
                 gr::filter::mmse_fir_interpolator_cc d_inter; 
                 float d_samp_inc;
                 float d_samp_phase; 
-                int d_cp_start_offset; 
+                int d_cp_start_offset;
+                // How well the CP matches the end of its symbol, and how far the peak is from d_cp_start, both averaged
+                float d_cp_quality;
+                float d_cp_shift;
+                int d_cp_confirm;
 
                 float d_alpha_freq; 
                 float d_beta_freq; 
