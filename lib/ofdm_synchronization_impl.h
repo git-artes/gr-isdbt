@@ -139,6 +139,13 @@ namespace gr {
                 float d_cp_shift;
                 int d_cp_confirm;
 
+                // Pilots of the last four symbols, the channel they give on every carrier, and how many symbols came in a row
+                std::vector<gr_complex> d_sp_gain;
+                std::vector<gr_complex> d_eq_gain;
+                int d_sp_symbols;
+                float d_sp_slope; // phase per carrier that a symbol adds, from a different clock
+                const gr_complex * equalizer_taps(int current_symbol);
+
                 float d_alpha_freq; 
                 float d_beta_freq; 
                 float d_alpha_timing; 

@@ -195,6 +195,10 @@ namespace gr {
                   d_cp_quality = 1.0;
                   d_cp_shift = 0.0;
                   d_cp_confirm = 0;
+                  d_sp_gain.assign(d_active_carriers, gr_complex(0.0, 0.0));
+                  d_eq_gain.assign(d_active_carriers, gr_complex(0.0, 0.0));
+                  d_sp_symbols = 0;
+                  d_sp_slope = 0;
 
                   float loop_bw_freq = 3.14159/100; 
                   float loop_bw_timing = 3.14159/10000; 
@@ -470,6 +474,65 @@ namespace gr {
             channel_gain[d_active_carriers-1] = in[d_active_carriers-1]/d_pilot_values[d_active_carriers-1];
        }
 
+
+        const gr_complex * ofdm_synchronization_impl::equalizer_taps(int current_symbol)
+        {
+            // The scattered pilots move by 3 carriers with every symbol. So the last four symbols together have one on
+            // every third carrier, and echoes four times longer can be followed than with the 12 of a single symbol.
+            // d_channel_gain has the current symbol alone. It is used until there are four in a row at the same CP position.
+            if (d_moved_cp || (d_current_symbol != (d_previous_symbol + 1) % 4)) d_sp_symbols = 0;
+
+            // The phase of a real tuner wobbles from one symbol to the next. Three carriers to either side of each pilot
+            // there is one of an earlier symbol, and their average should have the same phase as the new one. What differs
+            // is the change since the last symbol, because all stored pilots are kept at the phase of the latest symbol.
+            // The level changes slowly. The same pilots four symbols ago tell by how much. They also show the drift of the
+            // timing when the clocks of transmitter and receiver differ: a phase that grows from carrier to carrier.
+            gr_complex turn = 0;
+            gr_complex low = 0, high = 0;
+            float now = 0, before = 0;
+            if (d_sp_symbols >= 4 && d_sp_slope != 0)
+            {
+                gr_complex step = std::polar(1.0f, d_sp_slope);
+                gr_complex phase = std::polar(1.0f, -d_sp_slope*d_active_carriers/2);
+                volk_32fc_s32fc_x2_rotator_32fc(&d_sp_gain[0], &d_sp_gain[0], step, &phase, d_active_carriers);
+            }
+            for (int c = 3*current_symbol; c < d_active_carriers-1; c += 12)
+            {
+                if (c >= 3) turn += d_channel_gain[c]*std::conj(d_sp_gain[c-3] + d_sp_gain[c+3]);
+                now += std::norm(d_channel_gain[c]);
+                before += std::norm(d_sp_gain[c]);
+                (c < d_active_carriers/2 ? low : high) += d_channel_gain[c]*std::conj(d_sp_gain[c]);
+            }
+            d_sp_symbols++;
+            if (d_sp_symbols > 4)
+            {
+                // what is left after four symbols, between the middles of the two halves
+                float left = std::arg(high*std::conj(low))/(d_active_carriers/2)/4;
+                d_sp_slope += 0.1f*left;
+            }
+            if (d_sp_symbols > 4 && std::abs(turn) > 0 && before > 0)
+            {
+                // pilots from before are brought to the current symbol, step by step
+                turn *= std::pow(now/before, 0.125f)/std::abs(turn);
+                volk_32fc_s32fc_multiply_32fc(&d_sp_gain[0], &d_sp_gain[0], turn, d_active_carriers);
+            }
+            for (int c = 3*current_symbol; c < d_active_carriers-1; c += 12) d_sp_gain[c] = d_channel_gain[c];
+            d_sp_gain[d_active_carriers-1] = d_channel_gain[d_active_carriers-1];
+            if (d_sp_symbols < 5) return d_channel_gain;
+
+            gr_complex left = d_sp_gain[0];
+            for (int c = 0; c < d_active_carriers-1; c += 3)
+            {
+                int next = c+3;
+                gr_complex right = d_sp_gain[next];
+                d_eq_gain[c] = left;
+                d_eq_gain[c+1] = left*(2.0f/3) + right*(1.0f/3);
+                d_eq_gain[c+2] = left*(1.0f/3) + right*(2.0f/3);
+                left = right;
+            }
+            d_eq_gain[d_active_carriers-1] = left;
+            return &d_eq_gain[0];
+        }
 
         int 
             ofdm_synchronization_impl::estimate_symbol_index(const gr_complex * in)
@@ -814,6 +877,7 @@ namespace gr {
                             d_cp_quality = 1.0;
                             d_cp_shift = 0.0;
                             d_cp_confirm = 0;
+                            d_sp_slope = 0;
                         }
                         //the interpolation should be restarted too (not the correcting factor, 
                         //which should not have changed, only the phase of the interpolator)
@@ -957,6 +1021,8 @@ namespace gr {
                         // and interpolate in the rest of the carriers. 
                         linearly_estimate_channel_taps(d_current_symbol, d_channel_gain);
 
+                        const gr_complex * taps = equalizer_taps(d_current_symbol);
+
                         // Equalization is applied. 
     
                         //I now perform a rather indirect complex division with VOLK (plus, I tried to minimize
@@ -966,8 +1032,8 @@ namespace gr {
                         // when its usage is widespread. 
                         //volk_32fc_x2_divide_32fc(&out[i*d_active_carriers], d_integer_freq_derotated, d_channel_gain, d_active_carriers);
                         
-                        volk_32fc_x2_multiply_conjugate_32fc(&out[i*d_active_carriers], d_integer_freq_derotated, d_channel_gain, d_active_carriers);
-                        volk_32fc_magnitude_squared_32f(d_channel_gain_mag_sq, d_channel_gain, d_active_carriers);
+                        volk_32fc_x2_multiply_conjugate_32fc(&out[i*d_active_carriers], d_integer_freq_derotated, taps, d_active_carriers);
+                        volk_32fc_magnitude_squared_32f(d_channel_gain_mag_sq, taps, d_active_carriers);
                         volk_32f_x2_divide_32f(d_channel_gain_mag_sq, d_ones, d_channel_gain_mag_sq, d_active_carriers);
                         volk_32fc_32f_multiply_32fc(&out[i*d_active_carriers], &out[i*d_active_carriers], d_channel_gain_mag_sq, d_active_carriers);
                         // Using what follows instead, is actually slower (seems that taking powers is worse than simply dividing).
@@ -976,7 +1042,7 @@ namespace gr {
 
                         if (ch_output_connected){
                             // the channel taps output is connected
-                            memcpy(&out_channel_gain[i*d_active_carriers], d_channel_gain, d_active_carriers*sizeof(gr_complex));
+                            memcpy(&out_channel_gain[i*d_active_carriers], taps, d_active_carriers*sizeof(gr_complex));
                         }
 
                         if(freq_error_output_connected)
