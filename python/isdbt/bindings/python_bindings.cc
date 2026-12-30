@@ -33,6 +33,7 @@ void bind_hierarchical_combinator(py::module& m);
 void bind_ofdm_synchronization(py::module& m);
 void bind_pilot_signals(py::module& m);
 void bind_reed_solomon_dec_isdbt(py::module& m);
+void bind_soft_demapper(py::module& m);
 void bind_subset_of_carriers(py::module& m);
 void bind_symbol_demapper(py::module& m);
 void bind_time_deinterleaver(py::module& m);
@@ -40,6 +41,7 @@ void bind_time_interleaver(py::module& m);
 void bind_tmcc_decoder(py::module& m);
 void bind_tmcc_encoder(py::module& m);
 void bind_viterbi_decoder(py::module& m);
+void bind_viterbi_decoder_soft(py::module& m);
 // ) END BINDING_FUNCTION_PROTOTYPES
 
 
@@ -79,6 +81,7 @@ PYBIND11_MODULE(isdbt_python, m)
     bind_ofdm_synchronization(m);
     bind_pilot_signals(m);
     bind_reed_solomon_dec_isdbt(m);
+    bind_soft_demapper(m);
     bind_subset_of_carriers(m);
     bind_symbol_demapper(m);
     bind_time_deinterleaver(m);
@@ -86,5 +89,6 @@ PYBIND11_MODULE(isdbt_python, m)
     bind_tmcc_decoder(m);
     bind_tmcc_encoder(m);
     bind_viterbi_decoder(m);
+    bind_viterbi_decoder_soft(m);
     // ) END BINDING_FUNCTION_CALLS
 }

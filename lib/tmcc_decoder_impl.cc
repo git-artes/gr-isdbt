@@ -603,8 +603,8 @@ namespace gr {
         //   On this platform, our allocation granularity is 4096 bytes.
         tmcc_decoder_impl::tmcc_decoder_impl(int mode, bool print_params)
             : gr::block("tmcc_decoder",
-                    gr::io_signature::make(1, 1, sizeof(gr_complex)*(1+d_total_segments*d_carriers_per_segment_2k*((int)pow(2.0,mode-1)))),
-                    gr::io_signature::make(1, 1, sizeof(gr_complex)*d_total_segments*d_data_carriers_per_segment_2k*((int)pow(2.0,mode-1))))
+                    gr::io_signature::make(1, 2, sizeof(gr_complex)*(1+d_total_segments*d_carriers_per_segment_2k*((int)pow(2.0,mode-1)))),
+                    gr::io_signature::make(1, 2, sizeof(gr_complex)*d_total_segments*d_data_carriers_per_segment_2k*((int)pow(2.0,mode-1))))
         {
             d_active_carriers = d_total_segments*d_carriers_per_segment_2k*((int)pow(2.0,mode-1)) + 1; 
             // Set the carriers parameters to mode 1, 2 or 3
@@ -670,6 +670,10 @@ namespace gr {
             {
                 const gr_complex *in = (const gr_complex *) input_items[0];
                 gr_complex *out = (gr_complex *) output_items[0];
+                // The second port is optional. It has the channel gain of every carrier, for soft decisions
+                const bool with_gain = input_items.size() > 1 && output_items.size() > 1;
+                const gr_complex *gain = with_gain ? (const gr_complex *) input_items[1] : NULL;
+                gr_complex *out_gain = with_gain ? (gr_complex *) output_items[1] : NULL;
                 
 
                 /*
@@ -728,6 +732,10 @@ namespace gr {
                         //printf("d_data_carriers[%i][%i]=%i; in[%i]=%i", data_carrier, d_symbol_index, d_data_carriers[data_carrier][d_symbol_index],i*d_active_carriers + d_data_carriers[data_carrier][d_symbol_index], in[i*d_active_carriers+d_data_carriers[data_carrier][d_symbol_index]]); 
                         //printf("indice_out=%i, indice_in=%i\n",i*d_total_data_carriers + data_carrier, i*d_active_carriers + d_data_carriers[d_total_data_carriers*d_symbol_index + data_carrier]); 
                         out[i*d_total_data_carriers + data_carrier] = in[i*d_active_carriers + d_data_carriers[d_total_data_carriers*d_symbol_index + data_carrier]]; 
+                        if (with_gain)
+                        {
+                            out_gain[i*d_total_data_carriers + data_carrier] = gain[i*d_active_carriers + d_data_carriers[d_total_data_carriers*d_symbol_index + data_carrier]]; 
+                        }
                     }
 
 

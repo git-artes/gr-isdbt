@@ -41,6 +41,7 @@ list(APPEND isdbt_python_files
     ofdm_synchronization_python.cc
     pilot_signals_python.cc
     reed_solomon_dec_isdbt_python.cc
+    soft_demapper_python.cc
     subset_of_carriers_python.cc
     symbol_demapper_python.cc
     time_deinterleaver_python.cc
@@ -48,6 +49,7 @@ list(APPEND isdbt_python_files
     tmcc_decoder_python.cc
     tmcc_encoder_python.cc
     viterbi_decoder_python.cc
+    viterbi_decoder_soft_python.cc
     python_bindings.cc)
 
 GR_PYBIND_MAKE_OOT(isdbt

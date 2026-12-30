@@ -19,6 +19,8 @@ list(APPEND isdbt_sources
     symbol_demapper_impl.cc
     bit_deinterleaver_impl.cc
     viterbi_decoder_impl.cc
+    soft_demapper_impl.cc
+    viterbi_decoder_soft_impl.cc
     byte_deinterleaver_impl.cc
     energy_descrambler_impl.cc
     reed_solomon_dec_isdbt_impl.cc
