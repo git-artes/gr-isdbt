@@ -146,6 +146,13 @@ namespace gr {
                 float d_sp_slope; // phase per carrier that a symbol adds, from a different clock
                 const gr_complex * equalizer_taps(int current_symbol);
 
+                // Interpolation between those pilots: weights for each place of a carrier among d_filter_taps pilots
+                static const int d_filter_taps = 12;
+                std::vector<float> d_filter;
+                std::vector<gr_complex> d_centre;
+                std::vector<gr_complex> d_pilots;
+                void make_pilot_filter();
+
                 float d_alpha_freq; 
                 float d_beta_freq; 
                 float d_alpha_timing; 

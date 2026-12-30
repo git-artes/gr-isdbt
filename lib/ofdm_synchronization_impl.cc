@@ -197,6 +197,7 @@ namespace gr {
                   d_cp_confirm = 0;
                   d_sp_gain.assign(d_active_carriers, gr_complex(0.0, 0.0));
                   d_eq_gain.assign(d_active_carriers, gr_complex(0.0, 0.0));
+                  make_pilot_filter();
                   d_sp_symbols = 0;
                   d_sp_slope = 0;
 
@@ -480,7 +481,8 @@ namespace gr {
             // The scattered pilots move by 3 carriers with every symbol. So the last four symbols together have one on
             // every third carrier, and echoes four times longer can be followed than with the 12 of a single symbol.
             // d_channel_gain has the current symbol alone. It is used until there are four in a row at the same CP position.
-            if (d_moved_cp || (d_current_symbol != (d_previous_symbol + 1) % 4)) d_sp_symbols = 0;
+            // As long as frequency or symbol index are in doubt, these may not be pilots at all.
+            if (d_moved_cp || !d_freq_offset_acq || !d_symbol_acq || (d_current_symbol != (d_previous_symbol + 1) % 4)) d_sp_symbols = 0;
 
             // The phase of a real tuner wobbles from one symbol to the next. Three carriers to either side of each pilot
             // there is one of an earlier symbol, and their average should have the same phase as the new one. What differs
@@ -520,18 +522,55 @@ namespace gr {
             d_sp_gain[d_active_carriers-1] = d_channel_gain[d_active_carriers-1];
             if (d_sp_symbols < 5) return d_channel_gain;
 
-            gr_complex left = d_sp_gain[0];
-            for (int c = 0; c < d_active_carriers-1; c += 3)
+            const int pilots = (d_active_carriers-1)/3 + 1;
+            for (int i = 0; i < pilots; i++) d_pilots[i] = d_sp_gain[3*i]*d_centre[3*i];
+            for (int c = 0; c < d_active_carriers; c++)
             {
-                int next = c+3;
-                gr_complex right = d_sp_gain[next];
-                d_eq_gain[c] = left;
-                d_eq_gain[c+1] = left*(2.0f/3) + right*(1.0f/3);
-                d_eq_gain[c+2] = left*(1.0f/3) + right*(2.0f/3);
-                left = right;
+                const int first = std::min(std::max(c/3 - d_filter_taps/2 + 1, 0), pilots - d_filter_taps);
+                const float * w = &d_filter[(c - 3*first)*d_filter_taps];
+                const gr_complex * p = &d_pilots[first];
+                float re = 0, im = 0;
+                for (int i = 0; i < d_filter_taps; i++) { re += w[i]*p[i].real(); im += w[i]*p[i].imag(); }
+                d_eq_gain[c] = gr_complex(re, im)*std::conj(d_centre[c]);
             }
-            d_eq_gain[d_active_carriers-1] = left;
             return &d_eq_gain[0];
+        }
+
+        void ofdm_synchronization_impl::make_pilot_filter()
+        {
+            // The best linear estimate (MMSE) of the gain of a carrier from the pilots around it, when all that is known is that every
+            // path arrives within the guard interval, plus a margin. It follows long echoes better than straight lines between
+            // the pilots, and it averages part of their noise.
+            const double guard = (double)d_cp_length/d_fft_length;  // in symbols without guard interval, as all delays here
+            const double margin = 0.005;                            // 5 us in mode 3
+            const double spread = guard + 2*margin;
+            const double noise = 0.0056;                            // 20 dB, less the 9/16 that the stronger pilots give
+            const int n = d_filter_taps;
+            auto alike = [&](double carriers) { double x = M_PI*carriers*spread; return std::abs(x) < 1e-9 ? 1.0 : std::sin(x)/x; };
+
+            // with the middle of the delays at zero the filter is real
+            d_centre.resize(d_active_carriers);
+            for (int c = 0; c < d_active_carriers; c++) d_centre[c] = gr_complex(std::polar(1.0, 2*M_PI*std::fmod(c*guard/2, 1.0)));
+            d_pilots.assign((d_active_carriers-1)/3 + 1, gr_complex(0, 0));
+
+            d_filter.assign((3*n - 2)*n, 0);
+            for (int at = 0; at < 3*n - 2; at++)
+            {
+                std::vector<std::vector<double> > m(n, std::vector<double>(n+1));
+                for (int i = 0; i < n; i++)
+                {
+                    for (int j = 0; j < n; j++) m[i][j] = alike(3*(i-j)) + (i == j ? noise : 0);
+                    m[i][n] = alike(at - 3*i);
+                }
+                for (int i = 0; i < n; i++) // the matrix is positive definite, so no pivoting is needed
+                    for (int k = 0; k < n; k++)
+                    {
+                        if (k == i) continue;
+                        const double f = m[k][i]/m[i][i];
+                        for (int j = i; j <= n; j++) m[k][j] -= f*m[i][j];
+                    }
+                for (int i = 0; i < n; i++) d_filter[at*n + i] = m[i][n]/m[i][i];
+            }
         }
 
         int 
