@@ -192,6 +192,9 @@ namespace gr {
                   d_interpolated = (gr_complex *)volk_malloc((d_fft_length+d_cp_length)*sizeof(gr_complex), d_align); 
                   d_interpolate = interpolate; 
                   d_cp_start_offset = -10; 
+                  d_cp_quality = 1.0;
+                  d_cp_shift = 0.0;
+                  d_cp_confirm = 0;
 
                   float loop_bw_freq = 3.14159/100; 
                   float loop_bw_timing = 3.14159/10000; 
@@ -476,7 +479,7 @@ namespace gr {
                 // in current block by correlating scattered symbols with
                 // current block - result is (symbol index % 4)
                 /*************************************************************/
-                float max, second_max = 0;
+                float max = 0, second_max = 0;
                 gr_complex sum = 0;
                 int current_symbol = 0;
 
@@ -799,6 +802,19 @@ namespace gr {
                         // search it thoroughly. We also perform a coarse frequency estimation. 
                         d_initial_acquired = ml_sync(&in[d_consumed], 2 * d_fft_length + d_cp_length - 1, d_fft_length + d_cp_length - 1, &d_cp_start, &d_coarse_freq);
                         d_cp_found = d_initial_acquired; 
+                        if (d_initial_acquired)
+                        {
+                            // Corrections found before the signal was lost may be far off, and the integer
+                            // offset is only searched near zero. So start afresh.
+                            d_freq_offset = 0;
+                            d_freq_offset_agree_count = 0;
+                            d_fine_freq = 0;
+                            d_freq_aux = 0;
+                            d_total_freq_error = d_coarse_freq;
+                            d_cp_quality = 1.0;
+                            d_cp_shift = 0.0;
+                            d_cp_confirm = 0;
+                        }
                         //the interpolation should be restarted too (not the correcting factor, 
                         //which should not have changed, only the phase of the interpolator)
                         d_samp_phase = 0; 
@@ -825,7 +841,34 @@ namespace gr {
                         //estimates of frequency and CP position. 
                         int cp_start_temp; 
                         float coarse_freq_temp; 
-                        d_cp_found = ml_sync(&in[d_consumed], d_cp_start + 8, std::max(d_cp_start - 8,d_cp_length+d_fft_length-1), &cp_start_temp, &coarse_freq_temp);
+                        int lookup_stop = std::max(d_cp_start - 8,d_cp_length+d_fft_length-1);
+                        cp_start_temp = d_cp_start;
+                        d_cp_found = ml_sync(&in[d_consumed], d_cp_start + 8, lookup_stop, &cp_start_temp, &coarse_freq_temp);
+                        // Echoes make the peak jump by many samples from one symbol to the next, and fading changes its
+                        // height. Neither means that the signal is gone, as long as the CP still looks like the end of
+                        // its symbol: 1 is a perfect copy, and noise alone gives about 1/sqrt(CP length).
+                        int k = d_cp_start - lookup_stop;
+                        if (k >= 0)
+                        {
+                            float power = d_phi[k]/d_rho; // ml_sync left phi*rho/2 there
+                            float quality = power > 0 ? std::abs(d_gamma[k])/power : 0;
+                            d_cp_quality = 0.8*d_cp_quality + 0.2*quality;
+                            // also when the peak is at the border, which ml_sync reports as not found
+                            uint16_t peak = 0;
+                            volk_32f_index_max_16u(&peak, &d_lambda[0], d_cp_start + 8 - lookup_stop);
+                            d_cp_shift = 0.95*d_cp_shift + 0.05*((int)peak + lookup_stop - d_cp_start);
+                            // The first estimate comes from a single symbol and may be far off. Two more must agree with it, or
+                            // the search starts again.
+                            if (d_cp_confirm < 2) { if (d_cp_found) d_cp_confirm++; }
+                            else d_cp_found = d_cp_quality > 0.25;
+                            // follow a peak that has really moved
+                            if (d_cp_found && std::abs(d_cp_shift) > 3)
+                            {
+                                d_cp_start += (int)round(d_cp_shift);
+                                d_cp_shift = 0;
+                                d_moved_cp = true;
+                            }
+                        }
                         //d_cp_start = cp_start_temp; 
                         //d_coarse_freq = coarse_freq_temp; 
 
@@ -884,6 +927,8 @@ namespace gr {
                         }
                         // Since I'm compensating it in the derotator I have to add it
                         d_freq_offset += current_freq_offset;
+                        // Without a signal this wanders. Come back to where the search can find the right value.
+                        if (std::abs(d_freq_offset) > d_freq_offset_max) d_freq_offset = 0;
 
                         // correct the integer frequency offset (point to the shifted position)
                         d_integer_freq_derotated = &d_postfft[0] + current_freq_offset + d_zeros_on_left; 
