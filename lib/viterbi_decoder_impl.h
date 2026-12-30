@@ -126,6 +126,9 @@ namespace gr {
                 // Position in circular buffer where the current decoded byte is stored
                 int store_pos;
 
+                // Decoded bytes still to be dropped after a reset, before the first valid one
+                int d_skip;
+
 #ifdef DTV_SSE2
                 void viterbi_chunks_init_sse2(__m128i* mm0, __m128i* pp0);
                 void viterbi_butterfly2_sse2(

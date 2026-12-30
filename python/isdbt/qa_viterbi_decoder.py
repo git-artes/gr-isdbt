@@ -88,5 +88,26 @@ class qa_viterbi_decoder(gr_unittest.TestCase):
         for d, c, dst in zip(data, configs, sinks):
             self.check(d, dst.data(), c[1])
 
+    def test_002_small_first_call(self):
+        """ The first call may be asked for fewer bytes than the traceback needs. """
+        for rate in RATES:
+            for constellation_size in (4, 16, 64):
+                with self.subTest(rate=rate, constellation_size=constellation_size):
+                    self.tb = gr.top_block()
+                    data = np.random.RandomState(2).randint(0, 256, 5000).tolist()
+                    dec, dst = self.add_decoder(data, constellation_size, rate)
+                    dec.set_max_noutput_items(dec.output_multiple())
+                    self.tb.run()
+                    self.check(data, dst.data(), rate)
+
+    def test_003_frame_begin(self):
+        """ frame_begin has to stay at the same byte, also when it comes in the first call. """
+        data = np.random.RandomState(3).randint(0, 256, 50000).tolist()
+        tags = [gr.tag_utils.python_to_tag((byte*8*4//3//6, pmt.intern("frame_begin"), pmt.PMT_T, pmt.PMT_NIL)) for byte in (0, 45000)]
+        dec, dst = self.add_decoder(data, 64, 2, tags)
+        self.tb.run()
+        self.check(data, dst.data(), 2)
+        self.assertEqual([t.offset for t in dst.tags()], [0, 45000])
+
 if __name__ == '__main__':
     gr_unittest.run(qa_viterbi_decoder)

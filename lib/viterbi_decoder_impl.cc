@@ -563,6 +563,8 @@ namespace gr {
 
                     // initial state
                     d_init = 0; 
+                    store_pos = 0; 
+                    d_skip = d_ntraceback; 
                     // constellation size
                     d_m = log2(constellation_size);
            
@@ -650,6 +652,7 @@ namespace gr {
                     float *ber_out = (float *)output_items[1]; 
                     bool ber_out_connected = output_items.size()>=2; 
                     int correct_bits = 0; 
+                    int skip_at_start = 0; 
 
                     for (int m = 0; m < nstreams; m++) {
                         const unsigned char* in = (const unsigned char*)input_items[m];
@@ -670,6 +673,8 @@ namespace gr {
 
                         if (!tags.empty()) {
                             d_init = 0;
+                            store_pos = 0; 
+                            d_skip = d_ntraceback; 
 
 #ifdef DTV_SSE2
                             viterbi_chunks_init_sse2(d_metric0, d_path0);
@@ -684,6 +689,9 @@ namespace gr {
                                 return (0);
                             }
                         }
+
+                        // the first output of this call is decoded byte number d_ntraceback-skip_at_start
+                        skip_at_start = d_skip; 
 
                         // This is actually the Viterbi decoder
                         for (int n = 0; n < nblocks; n++) {
@@ -742,43 +750,33 @@ namespace gr {
                                                 d_metric0_generic, d_path0_generic, d_ntraceback, &c);
 #endif
 
-                                        if (d_init == 0) {
-                                            if (out_count >= d_ntraceback) {
-                                                out[out_count - d_ntraceback] = c;
-                                                if(ber_out_connected){
-                                                    //d_new_ber = 1.0-correct_bits/(16.0*d_n/(2*d_k)); 
-                                                    d_new_ber = 1.0-correct_bits/(8.0*d_n/d_k); 
-                                                    //ber_out[out_count-d_ntraceback] = 1.0-correct_bits/(8.0*d_n/d_k); 
-                                                    ber_out[out_count-d_ntraceback] = d_alpha_avg*d_new_ber + (1-d_alpha_avg)*d_last_ber_out;
-                                                    d_last_ber_out = ber_out[out_count-d_ntraceback]; 
-                                                    // the factorization above raises from considering how many bits 
-                                                    // are actually used in the metric when depuncturing is performed. 
-                                                    // Not all 16 bits (to generate 8 bits at its output, the mother code needs
-                                                    // 16 bits at its input) are depunctured equally (the pattern may change from 
-                                                    // code-word to code-word) so expect some negative bers, 
-                                                    // which should even out as larger averages are used. 
-                                                  }
-
-                                                }
-                                            } else {
-                                                out[out_count] = c;
-                                                if(ber_out_connected)
-                                                {
-                                                    d_new_ber = 1.0-correct_bits/(8.0*d_n/d_k); 
-                                                    ber_out[out_count] = d_alpha_avg*d_new_ber + (1-d_alpha_avg)*d_last_ber_out;
-                                                    //printf("ber_out-pre=%f\n",ber_out[out_count]); 
-                                                    d_last_ber_out = ber_out[out_count]; 
-                                                }
-
+                                        // The first d_ntraceback bytes after a reset are not valid. They may be 
+                                        // spread over several calls to work. 
+                                        if (d_skip > 0) {
+                                            d_skip--; 
+                                        } else {
+                                            out[out_count] = c;
+                                            if(ber_out_connected)
+                                            {
+                                                //d_new_ber = 1.0-correct_bits/(16.0*d_n/(2*d_k)); 
+                                                d_new_ber = 1.0-correct_bits/(8.0*d_n/d_k); 
+                                                ber_out[out_count] = d_alpha_avg*d_new_ber + (1-d_alpha_avg)*d_last_ber_out;
+                                                //printf("ber_out-pre=%f\n",ber_out[out_count]); 
+                                                d_last_ber_out = ber_out[out_count]; 
+                                                // the factorization above raises from considering how many bits 
+                                                // are actually used in the metric when depuncturing is performed. 
+                                                // Not all 16 bits (to generate 8 bits at its output, the mother code needs
+                                                // 16 bits at its input) are depunctured equally (the pattern may change from 
+                                                // code-word to code-word) so expect some negative bers, 
+                                                // which should even out as larger averages are used. 
                                             }
                                             out_count++;
                                         }
                                     }
+                                }
                             }
                         }
                     }
-
-                    int to_out = noutput_items;
 
                     if (d_init == 0) {
                         ///*
@@ -790,9 +788,7 @@ namespace gr {
                         //pmt::pmt_t value = pmt::from_long(1);
                         //this->add_item_tag(0, offset, key, value);
 
-                        // Take in consideration the traceback length
                         printf("VITERBI: d_init=True\n");
-                        to_out = to_out - d_ntraceback;
                         d_init = 1;
                     }
 
@@ -804,7 +800,7 @@ namespace gr {
                     const uint64_t nread = this->nitems_read(0); //number of items read on port 0
                     this->get_tags_in_range(tags, 0, nread, nread + (nblocks * d_nsymbols), pmt::string_to_symbol("frame_begin"));
                     if(tags.size()){
-                        const uint64_t offset = this->nitems_written(0) + d_ntraceback + (tags[0].offset- this->nitems_read(0))*d_m*d_k/(d_n*8.0);
+                        const uint64_t offset = this->nitems_written(0) + d_ntraceback - skip_at_start + (tags[0].offset- this->nitems_read(0))*d_m*d_k/(d_n*8.0);
                         //std::cout << "offset: "<< offset-this->nitems_written(0) << " nitems_written: "<<this->nitems_written(0)<<std::endl; 
                         //const uint64_t offset = tags[0].offset; 
                         pmt::pmt_t key = pmt::string_to_symbol("frame_begin");
@@ -819,7 +815,7 @@ namespace gr {
                     consume_each(nblocks * d_nsymbols);
 
                     // Tell runtime system how many output items we produced.
-                    return (to_out);
+                    return (out_count);
                 }
 
             } /* namespace isdbt */
