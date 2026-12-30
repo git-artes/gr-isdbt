@@ -108,6 +108,19 @@ class qa_ofdm_synchronization(gr_unittest.TestCase):
         error = np.mean(np.abs(z - sent)**2, axis=1)/np.mean(np.abs(sent)**2, axis=1)
         return which, -10*np.log10(error + 1e-12)
 
+    def test_004_lock_with_strong_echo(self):
+        """ An echo as strong as the signal, 163 or 341 samples late (20 or 42 us). Starts at any place have to lock. This
+        looks only at the order of the symbols: the points are poor where the two paths cancel. """
+        rng = np.random.RandomState(5)
+        for delay in (163, 341):
+            for start in range(6):
+                with self.subTest(delay=delay, start=start):
+                    at = rng.randint(0, 150*SYMBOL)
+                    echo = (np.exp(2j*np.pi*rng.rand()), delay)
+                    which, _ = self.receive(channel(self.samples[at:at + 50*SYMBOL], echo, 30, rng.uniform(-3, 3), start))
+                    self.assertGreater(len(which), 40)
+                    self.assertTrue(np.all(np.diff(which[15:]) == 1))
+
     def test_001_noise(self):
         """ Noise and a frequency offset, no echo """
         which, mer = self.receive(channel(self.samples[:60*SYMBOL], snr=30, offset=2.3))
